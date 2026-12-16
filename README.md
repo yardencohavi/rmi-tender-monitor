@@ -95,10 +95,24 @@ gh secret set EMAIL_RECIPIENT   # one or more addresses, comma-separated: a@gmai
 
 Or in the repo: Settings → Secrets and variables → Actions → New repository secret.
 
-### 3. Enable the workflow
+### 3. Schedule
 
-The `RMI tender monitor` workflow (`.github/workflows/monitor.yml`) runs automatically at minutes 4
-and 34 of every hour (GitHub may delay scheduled runs by a few minutes at busy times).
+GitHub's built-in `schedule` trigger is unreliable (runs are often late or skipped, and for this repo
+it didn't start at all on the first day), so the workflow is triggered by
+[cron-job.org](https://cron-job.org) at minutes 4 and 34 of every hour (Asia/Jerusalem). The
+workflow's own `schedule` stays as a backup; runs are queued, so the two never overlap.
+
+The cron-job.org job sends:
+
+- `POST https://api.github.com/repos/yardencohavi/rmi-tender-monitor/actions/workflows/monitor.yml/dispatches`
+- Headers: `Accept: application/vnd.github+json`, `Authorization: Bearer <token>`,
+  `X-GitHub-Api-Version: 2022-11-28`, `Content-Type: application/json`
+- Body: `{"ref":"main"}` (a successful call returns HTTP 204)
+
+The token is a fine-grained personal access token limited to this repository with only
+**Actions: Read and write**. It is stored only in cron-job.org. Renew it before it expires
+(GitHub → Settings → Developer settings → Fine-grained tokens); if it leaks, revoke it there.
+cron-job.org emails you if the call fails.
 
 ## Testing
 

@@ -3,7 +3,7 @@ name: RMI tender monitor
 on:
   schedule:
     # Every 30 minutes (UTC), offset from the top of the hour when GitHub's scheduler is busiest.
-    - cron: "4,34 * * * *"
+    - cron: "4-59/30 * * * *"
   workflow_dispatch:
     inputs:
       test_email:

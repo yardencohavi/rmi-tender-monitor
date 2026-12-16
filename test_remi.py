@@ -10,7 +10,7 @@ URL = "https://apps.land.gov.il/michrazimsite/api/SearchApi/Search"
 payload = {
     "Uchlusiya": [],
     "ActiveQuickSearch": False,
-    "ActiveMichraz": False
+    "ActiveMichraz": None
 }
 
 headers = {

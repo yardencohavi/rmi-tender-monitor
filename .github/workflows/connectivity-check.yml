@@ -23,7 +23,7 @@ jobs:
         run: curl -s --max-time 10 https://ipinfo.io/json || true
 
       - name: Call RMI API
-        run: python test_remi.py
+        run: python rmi_api.py
 
       - name: Raw response diagnostics
         if: failure()

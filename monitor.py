@@ -17,6 +17,8 @@ STATE_PATH = os.environ.get("STATE_FILE", "state/state.json")
 AWAITING_RESULTS_MAX_DAYS = 45
 DETAILS_REQUEST_DELAY_SECONDS = 1.5
 FAILURE_ALERT_THRESHOLD = 3
+# New tenders are always tracked (needed to spot their results later) but only emailed when enabled.
+NOTIFY_NEW_TENDERS = os.environ.get("NOTIFY_NEW_TENDERS", "").lower() == "true"
 
 log = logging.getLogger("monitor")
 
@@ -113,8 +115,9 @@ def run(state_path=STATE_PATH, now=None):
         new_tenders, result_candidates = detect_changes(state["tenders"], tenders)
         log.info("Fetched %d tenders: %d new, %d entered a result status",
                  len(tenders), len(new_tenders), len(result_candidates))
-        for tender in new_tenders:
-            queue_event(state, "new_tender", tender, now)
+        if NOTIFY_NEW_TENDERS:
+            for tender in new_tenders:
+                queue_event(state, "new_tender", tender, now)
         for tender in result_candidates:
             state["awaiting_results"].setdefault(str(tender["MichrazID"]),
                                                  {"since": now.isoformat(), "tender": tender})
@@ -132,11 +135,19 @@ def run(state_path=STATE_PATH, now=None):
 
 
 def send_test_email():
-    """Email the most recently published live tender as a sample, without touching the state."""
+    """Email the most recently decided live tender with its winners as a sample, without touching the state."""
     tenders = rmi_api.fetch_tenders()
-    latest = max((t for t in tenders if t.get("PirsumDate")), key=lambda t: t["PirsumDate"])
-    event = {"key": "test", "type": "new_tender", "detected_at": now_israel().isoformat(),
-             "tender": latest, "winners": []}
+    decided = sorted((t for t in tenders if t["StatusMichraz"] == 5 and t.get("VaadaDate")),
+                     key=lambda t: t["VaadaDate"], reverse=True)
+    for tender in decided[:10]:
+        winners = rmi_api.extract_winners(rmi_api.fetch_details(tender["MichrazID"]))
+        if winners:
+            break
+        time.sleep(DETAILS_REQUEST_DELAY_SECONDS)
+    else:
+        raise RuntimeError("No recent tender with published winners found for the sample email")
+    event = {"key": "test", "type": "results", "detected_at": now_israel().isoformat(),
+             "tender": tender, "winners": winners}
     cities, designations = rmi_api.fetch_lookups()
     text_body, html_body = notifier.build_bodies([event], cities, designations)
     notifier.send_email("[בדיקה] " + notifier.build_subject([event]), text_body, html_body)

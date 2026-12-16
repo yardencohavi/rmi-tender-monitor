@@ -60,6 +60,7 @@ class MonitorRunTest(unittest.TestCase):
         self.send_events = mock.patch.object(notifier, "send_events").start()
         self.send_failure_alert = mock.patch.object(notifier, "send_failure_alert").start()
         mock.patch.object(monitor, "DETAILS_REQUEST_DELAY_SECONDS", 0).start()
+        mock.patch.object(monitor, "NOTIFY_NEW_TENDERS", True).start()
 
     def tearDown(self):
         mock.patch.stopall()
@@ -90,6 +91,17 @@ class MonitorRunTest(unittest.TestCase):
 
         self.run_with([tender(1, 2), tender(2, 2)], now=NOW + timedelta(minutes=30))
         self.assertEqual(self.send_events.call_count, 1)
+
+    def test_results_only_mode_tracks_new_tenders_without_emailing(self):
+        monitor.NOTIFY_NEW_TENDERS = False
+        self.run_with([tender(1, 2)])
+        state = self.run_with([tender(1, 2), tender(2, 1)])
+        self.send_events.assert_not_called()
+        self.assertEqual(state["tenders"], {"1": 2, "2": 1})
+
+        self.fetch_details.return_value = details(2, [("Winner", 100.0)])
+        self.run_with([tender(1, 2), tender(2, 5)])
+        self.assertEqual([e["key"] for e in self.sent_events()], ["results:2"])
 
     def test_no_email_when_nothing_changed(self):
         self.run_with([tender(1, 2)])

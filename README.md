@@ -1,8 +1,12 @@
 # RMI tender monitor
 
 Checks the Israel Land Authority (רשות מקרקעי ישראל) tenders API every 30 minutes and emails
-new tenders and newly published results. Runs for free on GitHub Actions; no server, database or
-local computer needed.
+newly published tender results (winners and winning amounts). Runs for free on GitHub Actions; no
+server, database or local computer needed.
+
+By default only results are emailed. New tenders are still tracked (so their results are caught
+later), and emails about them can be turned on by setting the repository variable
+`NOTIFY_NEW_TENDERS` to `true` (Settings → Secrets and variables → Actions → Variables).
 
 ## How it works
 
@@ -18,7 +22,8 @@ Each run (`monitor.py`):
 3. For each results candidate, fetches the tender details (`MichrazDetailsApi/Get`). Results count as
    published only when a lot lists a winner (`ShemZoche`) or winning amount (`SchumZchiya`). Candidates
    without winners are rechecked every run for up to 45 days.
-4. Sends one Hebrew email with all new events, then marks them as sent.
+4. Sends one Hebrew email with all new events (results only, unless `NOTIFY_NEW_TENDERS` is on),
+   then marks them as sent.
 5. Saves the state to the `state` branch.
 
 On the very first run there is no saved state, so all existing tenders are recorded as the baseline
@@ -105,7 +110,8 @@ python3 -m venv .venv
 .venv/bin/python -m unittest discover -s tests -t .
 ```
 
-Send a sample email from GitHub (uses the latest published tender, doesn't touch the state):
+Send a sample results email from GitHub (uses the most recently decided tender and its real
+winners, doesn't touch the state):
 
 ```bash
 gh workflow run monitor.yml -f test_email=true
@@ -145,5 +151,5 @@ API is reachable from GitHub's runners.
 | `detector.py` | Detects new tenders and results candidates |
 | `state.py` | Loads and atomically saves the state file |
 | `notifier.py` | Builds the Hebrew email and sends it through Gmail SMTP |
-| `monitor.py` | One full run; `--test-email` sends a sample |
+| `monitor.py` | One full run; `--test-email` sends a sample results email |
 | `tests/test_monitor.py` | Unit tests with mock data |

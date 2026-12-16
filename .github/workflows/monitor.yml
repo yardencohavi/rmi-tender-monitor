@@ -26,6 +26,7 @@ jobs:
     env:
       TZ: Asia/Jerusalem
       STATE_FILE: state/state.json
+      NOTIFY_NEW_TENDERS: ${{ vars.NOTIFY_NEW_TENDERS }}
       EMAIL_SENDER: ${{ secrets.EMAIL_SENDER }}
       EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
       EMAIL_RECIPIENT: ${{ secrets.EMAIL_RECIPIENT }}

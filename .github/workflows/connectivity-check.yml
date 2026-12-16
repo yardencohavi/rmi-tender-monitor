@@ -1,0 +1,37 @@
+name: RMI connectivity check
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - run: pip install -r requirements.txt
+
+      - name: Runner location
+        run: curl -s --max-time 10 https://ipinfo.io/json || true
+
+      - name: Call RMI API
+        run: python test_remi.py
+
+      - name: Raw response diagnostics
+        if: failure()
+        run: |
+          curl -sv --max-time 60 -X POST \
+            -H "Content-Type: application/json" \
+            -H "Origin: https://apps.land.gov.il" \
+            -H "Referer: https://apps.land.gov.il/michrazimsite/" \
+            -d '{"Uchlusiya":[],"ActiveQuickSearch":false,"ActiveMichraz":false}' \
+            https://apps.land.gov.il/michrazimsite/api/SearchApi/Search \
+            -o body.txt; head -c 2000 body.txt

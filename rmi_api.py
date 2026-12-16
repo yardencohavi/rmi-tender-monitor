@@ -74,6 +74,18 @@ def fetch_details(michraz_id):
     return data
 
 
+DESIGNATION_TABLE_ID = 318
+
+
+def fetch_lookups():
+    """Return ({city code: name}, {designation code: name}) for display purposes."""
+    cities = {c["mtysvSemelYishuv"]: c["mtysvShemYishuv"].strip()
+              for c in _request("GET", "YeshuvimApi/Get") if c.get("mtysvShemYishuv")}
+    designations = {r["Code"]: r["Value"]
+                    for r in _request("GET", "GeneralTablesApi") if r.get("TableID") == DESIGNATION_TABLE_ID}
+    return cities, designations
+
+
 def extract_winners(details):
     """Return one entry per lot that has a published winner or winning amount."""
     winners = []

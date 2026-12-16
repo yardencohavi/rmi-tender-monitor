@@ -6,6 +6,7 @@ import time
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
+import notifier
 import rmi_api
 import state as state_store
 from detector import detect_changes
@@ -15,6 +16,7 @@ STATE_PATH = os.environ.get("STATE_FILE", "state/state.json")
 # Stop polling a result candidate's details if no winners appear within this window.
 AWAITING_RESULTS_MAX_DAYS = 45
 DETAILS_REQUEST_DELAY_SECONDS = 1.5
+FAILURE_ALERT_THRESHOLD = 3
 
 log = logging.getLogger("monitor")
 
@@ -60,10 +62,35 @@ def check_awaiting_results(state, now):
             log.info("Tender %s is in a result status but has no published winners yet", key)
 
 
-def deliver_pending(state):
-    if state["pending_notifications"]:
-        log.info("%d notification(s) pending delivery (email delivery not implemented yet)",
-                 len(state["pending_notifications"]))
+def deliver_pending(state, now):
+    """Email all pending events. Returns False if delivery failed (events stay pending)."""
+    events = state["pending_notifications"]
+    if not events:
+        return True
+    try:
+        cities, designations = rmi_api.fetch_lookups()
+    except rmi_api.ApiError as e:
+        log.warning("Could not load city/designation names, sending without them: %s", e)
+        cities, designations = {}, {}
+    try:
+        notifier.send_events(events, cities, designations)
+    except notifier.EmailError as e:
+        log.error("Email delivery failed; %d notification(s) kept pending for the next run: %s", len(events), e)
+        return False
+    for event in events:
+        state["sent"][event["key"]] = now.isoformat()
+    state["pending_notifications"] = []
+    return True
+
+
+def maybe_send_failure_alert(state, error):
+    if state["consecutive_failures"] < FAILURE_ALERT_THRESHOLD or state["failure_alert_sent"]:
+        return
+    try:
+        notifier.send_failure_alert(state["consecutive_failures"], error, state["last_success_at"])
+        state["failure_alert_sent"] = True
+    except notifier.EmailError as e:
+        log.error("Could not send failure alert: %s", e)
 
 
 def run(state_path=STATE_PATH, now=None):
@@ -75,6 +102,7 @@ def run(state_path=STATE_PATH, now=None):
     except rmi_api.ApiError as e:
         state["consecutive_failures"] += 1
         log.error("Check failed (%d consecutive): %s", state["consecutive_failures"], e)
+        maybe_send_failure_alert(state, str(e))
         state_store.save(state_path, state)
         return False
 
@@ -98,9 +126,9 @@ def run(state_path=STATE_PATH, now=None):
     state["consecutive_failures"] = 0
     state["failure_alert_sent"] = False
 
-    deliver_pending(state)
+    delivered = deliver_pending(state, now)
     state_store.save(state_path, state)
-    return True
+    return delivered
 
 
 def main():

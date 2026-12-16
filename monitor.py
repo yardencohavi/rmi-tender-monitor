@@ -131,8 +131,22 @@ def run(state_path=STATE_PATH, now=None):
     return delivered
 
 
+def send_test_email():
+    """Email the most recently published live tender as a sample, without touching the state."""
+    tenders = rmi_api.fetch_tenders()
+    latest = max((t for t in tenders if t.get("PirsumDate")), key=lambda t: t["PirsumDate"])
+    event = {"key": "test", "type": "new_tender", "detected_at": now_israel().isoformat(),
+             "tender": latest, "winners": []}
+    cities, designations = rmi_api.fetch_lookups()
+    text_body, html_body = notifier.build_bodies([event], cities, designations)
+    notifier.send_email("[בדיקה] " + notifier.build_subject([event]), text_body, html_body)
+
+
 def main():
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    if "--test-email" in sys.argv:
+        send_test_email()
+        return 0
     return 0 if run() else 1
 
 

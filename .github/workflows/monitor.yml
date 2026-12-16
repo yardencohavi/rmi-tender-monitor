@@ -1,0 +1,75 @@
+name: RMI tender monitor
+
+on:
+  schedule:
+    # Every 30 minutes (UTC), offset from the top of the hour when GitHub's scheduler is busiest.
+    - cron: "4,34 * * * *"
+  workflow_dispatch:
+    inputs:
+      test_email:
+        description: "Send a sample email instead of running a check"
+        type: boolean
+        default: false
+
+# Queue runs instead of overlapping them; the state branch must only be written by one run at a time.
+concurrency:
+  group: rmi-monitor
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      STATE_FILE: state/state.json
+      EMAIL_SENDER: ${{ secrets.EMAIL_SENDER }}
+      EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
+      EMAIL_RECIPIENT: ${{ secrets.EMAIL_RECIPIENT }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Send test email
+        if: inputs.test_email
+        run: python monitor.py --test-email
+
+      - name: Load state
+        id: load
+        if: ${{ !inputs.test_email }}
+        run: |
+          mkdir -p state
+          if git ls-remote --exit-code --heads origin state > /dev/null; then
+            git fetch --depth=1 origin state
+            git show FETCH_HEAD:state.json > state/state.json
+            echo "Loaded state from the state branch"
+          else
+            echo "No state branch yet; this run will record the baseline"
+          fi
+
+      - name: Check for new publications
+        if: ${{ !inputs.test_email }}
+        run: python monitor.py
+
+      - name: Save state
+        # Runs even if the check failed, so failure counters and pending notifications persist.
+        if: ${{ always() && steps.load.outcome == 'success' && hashFiles('state/state.json') != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd state
+          git init -q -b state
+          git add state.json
+          git -c user.name="github-actions[bot]" \
+              -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit -q -m "chore: update monitor state"
+          # A single force-pushed commit keeps the branch small; history lives inside state.json.
+          git push -q -f "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" state

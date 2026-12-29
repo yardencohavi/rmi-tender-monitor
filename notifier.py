@@ -26,10 +26,14 @@ class EmailError(Exception):
 def load_config():
     sender = os.environ.get("EMAIL_SENDER", "").strip()
     password = os.environ.get("EMAIL_PASSWORD", "").strip()
-    recipients = [r.strip() for r in os.environ.get("EMAIL_RECIPIENT", "").split(",") if r.strip()]
-    if not (sender and password and recipients):
-        raise EmailError("EMAIL_SENDER, EMAIL_PASSWORD and EMAIL_RECIPIENT must all be set")
-    return sender, password, recipients
+    if not (sender and password):
+        raise EmailError("EMAIL_SENDER and EMAIL_PASSWORD must both be set")
+    return sender, password
+
+
+def recipients_from_env(env_name):
+    """Parse a comma-separated list of addresses from an environment variable."""
+    return [r.strip() for r in os.environ.get(env_name, "").split(",") if r.strip()]
 
 
 def _format_date(value, with_time=False):
@@ -110,8 +114,10 @@ def build_bodies(events, cities, designations):
     return text_body, html_body
 
 
-def send_email(subject, text_body, html_body=None):
-    sender, password, recipients = load_config()
+def send_email(subject, text_body, html_body, recipients):
+    if not recipients:
+        raise EmailError("No recipients configured")
+    sender, password = load_config()
     msg = EmailMessage()
     msg["Subject"] = subject
     msg["From"] = sender
@@ -137,9 +143,9 @@ def send_email(subject, text_body, html_body=None):
             time.sleep(delay)
 
 
-def send_events(events, cities, designations):
+def send_events(events, cities, designations, recipients):
     text_body, html_body = build_bodies(events, cities, designations)
-    send_email(build_subject(events), text_body, html_body)
+    send_email(build_subject(events), text_body, html_body, recipients)
 
 
 def send_failure_alert(failures, last_error, last_success_at):
@@ -149,4 +155,7 @@ def send_failure_alert(failures, last_error, last_success_at):
         f"בדיקה מוצלחת אחרונה: {_format_date(last_success_at, with_time=True) or 'אין'}",
         "יש לבדוק את הלוגים ב-GitHub Actions.",
     ]
-    send_email("רמ\"י: שגיאה בבדיקת המכרזים", "\n".join(lines))
+    to = recipients_from_env("EMAIL_ALERT_RECIPIENT")
+    if not to:
+        raise EmailError("EMAIL_ALERT_RECIPIENT is not set")
+    send_email("רמ\"י: שגיאה בבדיקת המכרזים", "\n".join(lines), None, to)

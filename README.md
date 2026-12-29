@@ -1,8 +1,24 @@
 # RMI tender monitor
 
-Checks the Israel Land Authority (רשות מקרקעי ישראל) tenders API every 30 minutes and emails
+Checks the Israel Land Authority (רשות מקרקעי ישראל) tenders API every 15 minutes and emails
 newly published tender results (winners and winning amounts). Runs for free on GitHub Actions; no
 server, database or local computer needed.
+
+## Recipients
+
+Addresses are stored in GitHub Secrets (the repository is public), in three groups:
+
+| Secret | Who | When |
+|---|---|---|
+| `EMAIL_RECIPIENTS_FAST` | Fast group | Every check that finds results (at most ~15 minutes after detection) |
+| `EMAIL_RECIPIENTS_DIGEST` | Digest group | One combined email at most every 45 minutes, covering everything found since the previous digest |
+| `EMAIL_ALERT_RECIPIENT` | Admin | Only the error email after 3 consecutive failed checks |
+
+Each list is comma-separated. An address may be in both result groups; it then gets each result
+twice (once fast, once in the digest). Within a group, a result is never sent twice.
+
+The digest is sent on the first check at least 45 minutes after the previous digest, so the first
+result after a quiet period goes out right away and later ones are combined.
 
 By default only results are emailed. New tenders are still tracked (so their results are caught
 later), and emails about them can be turned on by setting the repository variable
@@ -22,8 +38,9 @@ Each run (`monitor.py`):
 3. For each results candidate, fetches the tender details (`MichrazDetailsApi/Get`). Results count as
    published only when a lot lists a winner (`ShemZoche`) or winning amount (`SchumZchiya`). Candidates
    without winners are rechecked every run for up to 45 days.
-4. Sends one Hebrew email with all new events (results only, unless `NOTIFY_NEW_TENDERS` is on),
-   then marks them as sent.
+4. Queues each new event for both result groups, then emails each group whose email is due (the fast
+   group every run, the digest group every 45 minutes) and marks those events as sent for that group.
+   Only results are emailed unless `NOTIFY_NEW_TENDERS` is on.
 5. Saves the state to the `state` branch.
 
 On the very first run there is no saved state, so all existing tenders are recorded as the baseline
@@ -48,8 +65,10 @@ From RMI's lookup table (`GeneralTablesApi`, table 237):
 The API supports filters, but none is safe for change detection: publication dates are often earlier
 than when a tender appears, status filters can't tell results from cancellations, and the committee
 date (`VaadaDate`) does not mean results were published. The search must send `"ActiveMichraz": null`;
-`false` silently drops all active tenders. One 4.6 MB request every 30 minutes is a light load, and
-details are fetched only for tenders that change status, with a pause between requests.
+`false` silently drops all active tenders. One 4.6 MB request every 15 minutes (~440 MB a day) is a
+moderate load, and details are fetched only for tenders that change status, with a pause between
+requests. RMI occasionally doesn't answer for a minute or two; such a check fails and the next one
+catches up.
 
 ### State
 
@@ -58,9 +77,15 @@ details are fetched only for tenders that change status, with a pause between re
 - `tenders`: last known status per tender (entries are never deleted, so a tender that briefly
   disappears from the API isn't reported as new again).
 - `awaiting_results`: tenders in a result status whose winners aren't listed yet.
-- `pending_notifications`: detected events not yet emailed, each with its detection time.
-- `sent`: every delivered event and when it was delivered (prevents duplicates).
+- `pending_notifications`: per group (`fast`, `digest`), detected events not yet emailed, each with
+  its detection time.
+- `sent`: every delivered event per group (`"<group>|<event key>"`) and when it was delivered
+  (prevents duplicates).
+- `last_digest_sent_at`: when the digest group last got an email.
 - `consecutive_failures`, `failure_alert_sent`, `baseline_at`, `last_success_at`.
+
+Version 1 state files (a single recipient list) are converted on load: everything already sent
+counts as sent for both groups.
 
 The branch holds a single force-pushed commit to stay small; all history lives inside the file.
 
@@ -68,8 +93,9 @@ The branch holds a single force-pushed commit to stay small; all history lives i
 
 - API requests: 4 attempts with exponential backoff (5s, 10s, 20s), 90-second read timeout,
   SSL verification on (via `truststore`, which also works behind corporate TLS proxies).
-- Email: 3 attempts. If delivery fails, events stay pending with their original detection time and
-  are retried next run, and the run is marked as failed.
+- Email: 3 attempts. If delivery to a group fails, that group's events stay pending with their
+  original detection time and are retried next run, and the run is marked as failed. The other group
+  is unaffected.
 - After 3 consecutive failed checks, one error email is sent (retried if it can't be sent). It resets
   after the next successful check.
 - Runs never overlap (`concurrency` group); a failed check or failed delivery fails the workflow run,
@@ -88,9 +114,11 @@ a new one.
 ### 2. GitHub Secrets
 
 ```bash
-gh secret set EMAIL_SENDER      # sending Gmail address
-gh secret set EMAIL_PASSWORD    # the 16-character app password
-gh secret set EMAIL_RECIPIENT   # one or more addresses, comma-separated: a@gmail.com,b@gmail.com
+gh secret set EMAIL_SENDER              # sending Gmail address
+gh secret set EMAIL_PASSWORD            # the 16-character app password
+gh secret set EMAIL_RECIPIENTS_FAST     # comma-separated: a@gmail.com,b@gmail.com
+gh secret set EMAIL_RECIPIENTS_DIGEST   # comma-separated
+gh secret set EMAIL_ALERT_RECIPIENT     # who gets error emails
 ```
 
 Or in the repo: Settings → Secrets and variables → Actions → New repository secret.
@@ -99,8 +127,8 @@ Or in the repo: Settings → Secrets and variables → Actions → New repositor
 
 GitHub's built-in `schedule` trigger is unreliable (runs are often late or skipped, and for this repo
 it didn't start at all on the first day), so the workflow is triggered by
-[cron-job.org](https://cron-job.org) at minutes 4 and 34 of every hour (Asia/Jerusalem). The
-workflow's own `schedule` stays as a backup; runs are queued, so the two never overlap.
+[cron-job.org](https://cron-job.org) every 15 minutes. The workflow's own `schedule` (also every
+15 minutes) stays as a backup; runs are queued, so the two never overlap.
 
 The cron-job.org job sends:
 
@@ -124,8 +152,8 @@ python3 -m venv .venv
 .venv/bin/python -m unittest discover -s tests -t .
 ```
 
-Send a sample results email from GitHub (uses the most recently decided tender and its real
-winners, doesn't touch the state):
+Send a sample results email from GitHub to every address in both result groups, once each (uses
+the most recently decided tender and its real winners, doesn't touch the state):
 
 ```bash
 gh workflow run monitor.yml -f test_email=true
@@ -140,7 +168,7 @@ gh workflow run monitor.yml
 Run locally (uses `state/state.json` in the working directory, which is git-ignored):
 
 ```bash
-export EMAIL_SENDER=... EMAIL_RECIPIENT=...
+export EMAIL_SENDER=... EMAIL_RECIPIENTS_FAST=... EMAIL_RECIPIENTS_DIGEST=... EMAIL_ALERT_RECIPIENT=...
 read -s EMAIL_PASSWORD && export EMAIL_PASSWORD
 .venv/bin/python monitor.py
 ```
@@ -151,7 +179,7 @@ API is reachable from GitHub's runners.
 ## Costs and limits
 
 - The repository is public, so GitHub Actions minutes are free and unlimited. A run takes about a
-  minute, ~48 runs a day.
+  minute, ~96 runs a day.
 - Gmail allows ~500 emails a day from a personal account; this sends a few.
 - **GitHub disables scheduled workflows in public repos after 60 days without repository activity.**
   GitHub emails a warning first. To re-enable: Actions tab → RMI tender monitor → Enable workflow, or

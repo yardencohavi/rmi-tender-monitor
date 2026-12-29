@@ -2,8 +2,8 @@ name: RMI tender monitor
 
 on:
   schedule:
-    # Every 30 minutes (UTC), offset from the top of the hour when GitHub's scheduler is busiest.
-    - cron: "4-59/30 * * * *"
+    # Backup for the cron-job.org trigger: every 15 minutes, offset from the busy top of the hour.
+    - cron: "2-59/15 * * * *"
   workflow_dispatch:
     inputs:
       test_email:
@@ -29,7 +29,9 @@ jobs:
       NOTIFY_NEW_TENDERS: ${{ vars.NOTIFY_NEW_TENDERS }}
       EMAIL_SENDER: ${{ secrets.EMAIL_SENDER }}
       EMAIL_PASSWORD: ${{ secrets.EMAIL_PASSWORD }}
-      EMAIL_RECIPIENT: ${{ secrets.EMAIL_RECIPIENT }}
+      EMAIL_RECIPIENTS_FAST: ${{ secrets.EMAIL_RECIPIENTS_FAST }}
+      EMAIL_RECIPIENTS_DIGEST: ${{ secrets.EMAIL_RECIPIENTS_DIGEST }}
+      EMAIL_ALERT_RECIPIENT: ${{ secrets.EMAIL_ALERT_RECIPIENT }}
     steps:
       - uses: actions/checkout@v4
 

@@ -19,6 +19,8 @@ DETAILS_REQUEST_DELAY_SECONDS = 1.5
 FAILURE_ALERT_THRESHOLD = 3
 # New tenders are always tracked (needed to spot their results later) but only emailed when enabled.
 NOTIFY_NEW_TENDERS = os.environ.get("NOTIFY_NEW_TENDERS", "").lower() == "true"
+RECIPIENT_ENV = {"fast": "EMAIL_RECIPIENTS_FAST", "digest": "EMAIL_RECIPIENTS_DIGEST"}
+DIGEST_INTERVAL_MINUTES = 45
 
 log = logging.getLogger("monitor")
 
@@ -29,16 +31,19 @@ def now_israel():
 
 def queue_event(state, event_type, tender, detected_at, winners=None):
     key = f"{event_type}:{tender['MichrazID']}"
-    if key in state["sent"] or any(e["key"] == key for e in state["pending_notifications"]):
-        log.info("Skipping duplicate event %s", key)
-        return
-    state["pending_notifications"].append({
+    event = {
         "key": key,
         "type": event_type,
         "detected_at": detected_at.isoformat(),
         "tender": tender,
         "winners": winners or [],
-    })
+    }
+    for group in state_store.GROUPS:
+        pending = state["pending_notifications"][group]
+        if f"{group}|{key}" in state["sent"] or any(e["key"] == key for e in pending):
+            log.info("Skipping duplicate event %s for %s recipients", key, group)
+            continue
+        pending.append(dict(event))
     log.info("Detected %s", key)
 
 
@@ -64,25 +69,44 @@ def check_awaiting_results(state, now):
             log.info("Tender %s is in a result status but has no published winners yet", key)
 
 
+def digest_due(state, now):
+    last = state["last_digest_sent_at"]
+    return last is None or now - datetime.fromisoformat(last) >= timedelta(minutes=DIGEST_INTERVAL_MINUTES)
+
+
 def deliver_pending(state, now):
-    """Email all pending events. Returns False if delivery failed (events stay pending)."""
-    events = state["pending_notifications"]
-    if not events:
+    """Email each group's pending events when due. Returns False if any delivery failed.
+
+    A group whose email fails keeps its events pending for the next run; other groups are unaffected.
+    """
+    pending = state["pending_notifications"]
+    due = [g for g in state_store.GROUPS if pending[g] and (g != "digest" or digest_due(state, now))]
+    if pending["digest"] and "digest" not in due:
+        log.info("%d event(s) waiting for the next digest", len(pending["digest"]))
+    if not due:
         return True
     try:
         cities, designations = rmi_api.fetch_lookups()
     except rmi_api.ApiError as e:
         log.warning("Could not load city/designation names, sending without them: %s", e)
         cities, designations = {}, {}
-    try:
-        notifier.send_events(events, cities, designations)
-    except notifier.EmailError as e:
-        log.error("Email delivery failed; %d notification(s) kept pending for the next run: %s", len(events), e)
-        return False
-    for event in events:
-        state["sent"][event["key"]] = now.isoformat()
-    state["pending_notifications"] = []
-    return True
+
+    delivered = True
+    for group in due:
+        events = pending[group]
+        try:
+            notifier.send_events(events, cities, designations, notifier.recipients_from_env(RECIPIENT_ENV[group]))
+        except notifier.EmailError as e:
+            log.error("Email to %s recipients failed; %d notification(s) kept pending for the next run: %s",
+                      group, len(events), e)
+            delivered = False
+            continue
+        for event in events:
+            state["sent"][f"{group}|{event['key']}"] = now.isoformat()
+        pending[group] = []
+        if group == "digest":
+            state["last_digest_sent_at"] = now.isoformat()
+    return delivered
 
 
 def maybe_send_failure_alert(state, error):
@@ -150,7 +174,9 @@ def send_test_email():
              "tender": tender, "winners": winners}
     cities, designations = rmi_api.fetch_lookups()
     text_body, html_body = notifier.build_bodies([event], cities, designations)
-    notifier.send_email("[בדיקה] " + notifier.build_subject([event]), text_body, html_body)
+    recipients = list(dict.fromkeys(
+        address for env in RECIPIENT_ENV.values() for address in notifier.recipients_from_env(env)))
+    notifier.send_email("[בדיקה] " + notifier.build_subject([event]), text_body, html_body, recipients)
 
 
 def main():

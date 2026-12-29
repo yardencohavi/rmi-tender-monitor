@@ -2,10 +2,13 @@
 import json
 import os
 
+# "fast" recipients get every check's results; "digest" recipients get a combined email at intervals.
+GROUPS = ("fast", "digest")
+
 
 def empty_state():
     return {
-        "version": 1,
+        "version": 2,
         "baseline_at": None,
         "last_success_at": None,
         "consecutive_failures": 0,
@@ -15,11 +18,21 @@ def empty_state():
         "tenders": {},
         # {str(MichrazID): {"since": iso, "tender": {...}}}: entered a result status, winners not listed yet.
         "awaiting_results": {},
-        # Detected events not yet delivered by email.
-        "pending_notifications": [],
-        # {event key: delivered_at iso}.
+        # {group: [event, ...]}: detected events not yet delivered to that group.
+        "pending_notifications": {group: [] for group in GROUPS},
+        # {"<group>|<event key>": delivered_at iso}.
         "sent": {},
+        "last_digest_sent_at": None,
     }
+
+
+def _upgrade_v1(state):
+    """Version 1 had one recipient list: its events count as pending/sent for every group."""
+    pending = state["pending_notifications"]
+    state["pending_notifications"] = {group: list(pending) for group in GROUPS}
+    state["sent"] = {f"{group}|{key}": sent_at for key, sent_at in state["sent"].items() for group in GROUPS}
+    state["version"] = 2
+    return state
 
 
 def load(path):
@@ -27,6 +40,8 @@ def load(path):
         return empty_state()
     with open(path, encoding="utf-8") as f:
         state = json.load(f)
+    if state.get("version", 1) == 1:
+        state = _upgrade_v1(state)
     return {**empty_state(), **state}
 
 

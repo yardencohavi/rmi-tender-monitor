@@ -126,9 +126,10 @@ Or in the repo: Settings → Secrets and variables → Actions → New repositor
 ### 3. Schedule
 
 GitHub's built-in `schedule` trigger is unreliable (runs are often late or skipped, and for this repo
-it didn't start at all on the first day), so the workflow is triggered by
-[cron-job.org](https://cron-job.org) every 15 minutes. The workflow's own `schedule` (also every
-15 minutes) stays as a backup; runs are queued, so the two never overlap.
+it didn't start at all on the first day), so the workflow has no `schedule` and is triggered only by
+[cron-job.org](https://cron-job.org) every 15 minutes (or manually). There is no backup trigger: if
+cron-job.org can't call GitHub or the token expires, checks stop until it's fixed. cron-job.org
+emails you when a call fails. Runs are queued, so they never overlap.
 
 The cron-job.org job sends:
 
@@ -181,9 +182,6 @@ API is reachable from GitHub's runners.
 - The repository is public, so GitHub Actions minutes are free and unlimited. A run takes about a
   minute, ~96 runs a day.
 - Gmail allows ~500 emails a day from a personal account; this sends a few.
-- **GitHub disables scheduled workflows in public repos after 60 days without repository activity.**
-  GitHub emails a warning first. To re-enable: Actions tab → RMI tender monitor → Enable workflow, or
-  push any commit to `main`.
 
 ## Files
 

@@ -1,9 +1,7 @@
 name: RMI tender monitor
 
+# Started only through the API by cron-job.org (every 15 minutes) or manually.
 on:
-  schedule:
-    # Backup for the cron-job.org trigger: every 15 minutes, offset from the busy top of the hour.
-    - cron: "2-59/15 * * * *"
   workflow_dispatch:
     inputs:
       test_email:
